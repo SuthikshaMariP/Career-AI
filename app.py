@@ -1,3 +1,4 @@
+import os
 import streamlit as st
 import PyPDF2
 import pandas as pd
@@ -18,25 +19,50 @@ st.set_page_config(
 
 
 # =========================================================
-# OLLAMA
+# OLLAMA CONFIGURATION - LOCAL + DEPLOYED WEBSITE
 # =========================================================
 
-# If an Ollama API key is available in Streamlit Secrets, use
-# Ollama Cloud. Otherwise, keep using the local Ollama server.
-try:
-    OLLAMA_API_KEY = st.secrets.get("OLLAMA_API_KEY", "")
-except Exception:
-    OLLAMA_API_KEY = ""
+def get_config_value(name, default=""):
+    """Read a setting from Streamlit Secrets first, then environment variables."""
+    try:
+        value = st.secrets.get(name, None)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    except Exception:
+        pass
 
-if OLLAMA_API_KEY:
-    OLLAMA_MODEL = "llama3.2:3b"
+    value = os.getenv(name, default)
+    return str(value).strip() if value is not None else default
+
+
+OLLAMA_API_KEY = get_config_value("OLLAMA_API_KEY", "")
+OLLAMA_MODE = get_config_value("OLLAMA_MODE", "auto").lower()
+
+# Modes:
+# auto  -> cloud when an API key exists; otherwise local
+# local -> always use the Ollama server on this computer
+# cloud -> use Ollama's hosted API
+if OLLAMA_MODE not in ("auto", "local", "cloud"):
+    OLLAMA_MODE = "auto"
+
+USE_OLLAMA_CLOUD = (
+    OLLAMA_MODE == "cloud"
+    or (OLLAMA_MODE == "auto" and bool(OLLAMA_API_KEY))
+)
+
+if USE_OLLAMA_CLOUD:
+    # Direct Ollama Cloud API uses hosted cloud model identifiers.
+    OLLAMA_MODEL = get_config_value("OLLAMA_CLOUD_MODEL", "gemma4:31b")
     ollama_client = ollama.Client(
         host="https://ollama.com",
         headers={"Authorization": f"Bearer {OLLAMA_API_KEY}"}
     )
+    OLLAMA_PROVIDER_LABEL = f"Ollama Cloud • {OLLAMA_MODEL}"
 else:
-    OLLAMA_MODEL = "llama3.2:3b"
+    # Local Ollama runs on the computer where Streamlit is running.
+    OLLAMA_MODEL = get_config_value("OLLAMA_LOCAL_MODEL", "llama3.2:3b")
     ollama_client = ollama.Client(host="http://localhost:11434")
+    OLLAMA_PROVIDER_LABEL = f"Local Ollama • {OLLAMA_MODEL}"
 
 
 # =========================================================
@@ -54,26 +80,7 @@ st.markdown("""
 .stApp{background:var(--bg);font-family:'Inter',sans-serif;color:var(--ink)}
 [data-testid="stAppViewContainer"]{background:radial-gradient(circle at 85% 0%,rgba(99,102,241,.08),transparent 25%),linear-gradient(180deg,#f8faff 0%,#f4f7fb 100%)}
 .block-container{max-width:1500px;padding:1.8rem 2.4rem 4rem}
-#MainMenu,footer{visibility:hidden}
-/* Keep Streamlit header visible so the sidebar toggle works on laptop and mobile */
-[data-testid="stHeader"]{
-    visibility:visible !important;
-    display:flex !important;
-    background:transparent !important;
-    height:2.75rem !important;
-}
-/* Keep the header/sidebar toggle visible */
-[data-testid="stSidebarCollapseButton"],
-[data-testid="stSidebarCollapsedControl"]{
-    visibility:visible !important;
-    display:flex !important;
-    opacity:1 !important;
-    z-index:999999 !important;
-}
-/* Do not hide Streamlit's header buttons */
-[data-testid="stHeader"] button{
-    visibility:visible !important;
-}
+/* Leave Streamlit's header and native sidebar controls untouched. */
 
 h1{font-weight:800!important;letter-spacing:-1.7px!important;color:#0b1220!important}
 h2,h3{font-weight:750!important;letter-spacing:-.55px!important;color:#111827!important}
@@ -81,83 +88,46 @@ p,label{color:#475569}
 
 /* SIDEBAR */
 [data-testid="stSidebar"]{background:linear-gradient(180deg,#f7f9ff 0%,#eef4ff 55%,#f7fbff 100%);border-right:1px solid #dfe7f5;box-shadow:8px 0 28px rgba(71,85,105,.05)}
+[data-testid="stSidebarContent"]{padding-top:1.2rem!important}
+@media (max-width: 768px){
+  [data-testid="stSidebarContent"]{padding:1rem .85rem 1.5rem!important}
+}
+
 [data-testid="stSidebar"] *{font-family:'Inter',sans-serif}
 [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p{color:#64748b}
-[data-testid="stSidebar"] .stRadio>label{display:none}
-[data-testid="stSidebar"] .stRadio [role="radiogroup"]{gap:.28rem}
-[data-testid="stSidebar"] .stRadio [role="radiogroup"] label{border-radius:13px;padding:.72rem .82rem;margin:0;color:#64748b!important;border:1px solid transparent;transition:.18s ease}
-[data-testid="stSidebar"] .stRadio [role="radiogroup"] label:hover{background:#eef2ff;color:#4338ca!important;border-color:#dbe3ff;transform:translateX(2px)}
-[data-testid="stSidebar"] .stRadio [role="radiogroup"] label:has(input:checked){background:linear-gradient(90deg,#eef2ff,#f0f9ff);color:#3730a3!important;border-color:#cfd8ff;box-shadow:inset 3px 0 0 #6366f1}
-[data-testid="stSidebar"] .stRadio [role="radiogroup"] label p{color:inherit!important;font-weight:600}
-[data-testid="stSidebar"] .stButton button{width:100%;background:#fff!important;color:#334155!important;border:1px solid #dbe4f2!important;border-radius:12px!important}
 
 
-/* =========================================================
-   CAREERAI SIDEBAR - ALWAYS VISIBLE
-   Keep the navigation visible on both desktop and mobile.
-   On phones it overlays the left side instead of disappearing.
-   ========================================================= */
-
-/* Desktop */
-[data-testid="stSidebar"]{
-    visibility:visible !important;
-    display:block !important;
-    opacity:1 !important;
+/* MOBILE + DESKTOP NAVIGATION */
+.cai-mobile-nav-title{
+    display:none;
+    font-size:1.05rem;
+    font-weight:800;
+    color:#334155;
+    margin-bottom:.45rem;
 }
-
-/* Make the sidebar remain visible even when Streamlit marks it collapsed */
-[data-testid="stSidebar"][aria-expanded="false"],
-[data-testid="stSidebar"][data-collapsed="true"]{
-    visibility:visible !important;
-    display:block !important;
-    transform:translateX(0) !important;
-    width:280px !important;
-    min-width:280px !important;
+details[data-testid="stExpander"]{
+    background:linear-gradient(180deg,#ffffff 0%,#f8faff 100%) !important;
+    border:1px solid #dfe7f5 !important;
+    border-radius:18px !important;
+    box-shadow:0 8px 25px rgba(71,85,105,.07) !important;
+    margin-bottom:1rem !important;
 }
+details[data-testid="stExpander"] summary{
+    font-weight:800 !important;
+}
+.stRadio [role="radiogroup"]{gap:.28rem}
+.stRadio [role="radiogroup"] label{border-radius:13px;padding:.65rem .8rem;margin:.08rem 0;color:#64748b!important;border:1px solid transparent;transition:.18s ease}
+.stRadio [role="radiogroup"] label:hover{background:#eef2ff;color:#4338ca!important;border-color:#dbe3ff}
+.stRadio [role="radiogroup"] label:has(input:checked){background:linear-gradient(90deg,#eef2ff,#f0f9ff);color:#3730a3!important;border-color:#cfd8ff;box-shadow:inset 3px 0 0 #6366f1}
+.stRadio [role="radiogroup"] label p{color:inherit!important;font-weight:600}
 
-/* Mobile: keep the complete navigation visible */
 @media (max-width: 768px){
-    [data-testid="stSidebar"]{
-        visibility:visible !important;
-        display:block !important;
-        opacity:1 !important;
-        position:fixed !important;
-        left:0 !important;
-        top:0 !important;
-        bottom:0 !important;
-        width:270px !important;
-        min-width:270px !important;
-        max-width:270px !important;
-        transform:translateX(0) !important;
-        z-index:100000 !important;
-        overflow-y:auto !important;
-        box-shadow:8px 0 30px rgba(15,23,42,.16) !important;
-    }
-
-    /* Prevent Streamlit's collapsed state from hiding it */
-    [data-testid="stSidebar"][aria-expanded="false"]{
-        transform:translateX(0) !important;
-        visibility:visible !important;
-        display:block !important;
-    }
-
-    /* Give the page room so sidebar doesn't cover the whole phone */
-    [data-testid="stAppViewContainer"]{
-        margin-left:270px !important;
-    }
-
     .block-container{
-        padding-left:1rem !important;
-        padding-right:1rem !important;
+        padding:.8rem .75rem 3rem !important;
     }
-
-    /* Keep the sidebar controls visible */
-    [data-testid="stSidebarCollapseButton"],
-    [data-testid="stSidebarCollapsedControl"]{
-        visibility:visible !important;
-        display:flex !important;
-        opacity:1 !important;
-    }
+    .cai-mobile-nav-title{display:block;}
+    details[data-testid="stExpander"]{margin-bottom:.8rem !important;}
+    .stRadio [role="radiogroup"] label{padding:.72rem .72rem;}
 }
 
 /* CONTROLS */
@@ -687,6 +657,59 @@ Certifications / Courses:
 
 
 # =========================================================
+# CAREERAI SIDEBAR NAVIGATION
+# =========================================================
+# Native Streamlit sidebar.
+# Desktop: visible on the left.
+# Mobile: opened with Streamlit's ☰ button.
+
+with st.sidebar:
+    st.markdown("""
+    <div style="padding:.25rem 0 1rem;">
+        <div style="font-size:1.45rem;font-weight:850;color:#0f172a;">
+            🎓 CareerAI
+        </div>
+        <div style="color:#64748b;font-size:.72rem;font-weight:700;
+                    letter-spacing:1px;text-transform:uppercase;margin-top:.2rem;">
+            AI Career Intelligence
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    if st.session_state.logged_in:
+        st.markdown(
+            f"""
+            <div style="background:#f1f5ff;padding:.7rem;border-radius:12px;
+                        font-size:.82rem;color:#475569;margin-bottom:.9rem;">
+                Signed in as<br><b>{st.session_state.email}</b>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+        st.caption("WORKSPACE")
+
+        page = st.radio(
+            "Navigation",
+            [
+                "🏠 Dashboard",
+                "📄 Upload Resume",
+                "🤖 AI Recommendation",
+                "📈 Skill Gap",
+                "🛣 Career Roadmap",
+                "⭐ Career Impact",
+                "👤 Profile"
+            ],
+            label_visibility="collapsed",
+            key="careerai_sidebar_navigation"
+        )
+
+        st.markdown("---")
+        st.caption("CareerAI • AI Internship Recommendation Platform")
+    else:
+        st.info("Please login to access your CareerAI workspace.")
+
+# =========================================================
 # LOGIN PAGE
 # =========================================================
 
@@ -768,39 +791,6 @@ if not st.session_state.logged_in:
 # =========================================================
 
 else:
-
-    # =====================================================
-    # SIDEBAR
-    # =====================================================
-
-    st.sidebar.markdown("""
-    <div style="padding:.7rem .35rem 1.2rem;">
-        <div style="font-size:1.5rem;font-weight:850;letter-spacing:-.5px;">🎓 CareerAI</div>
-        <div style="color:#94a3b8;font-size:.72rem;font-weight:700;letter-spacing:1.1px;text-transform:uppercase;margin-top:.25rem;">AI Career Intelligence</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.sidebar.markdown(
-        f"<div style='background:rgba(255,255,255,.07);padding:.75rem;border-radius:12px;font-size:.82rem;color:#cbd5e1;'>Signed in as<br><b>{st.session_state.email}</b></div>",
-        unsafe_allow_html=True
-    )
-
-    st.sidebar.markdown("<div style='height:.8rem'></div>", unsafe_allow_html=True)
-    st.sidebar.caption("WORKSPACE")
-
-    page = st.sidebar.radio(
-        "Navigation",
-        [
-            "🏠 Dashboard",
-            "📄 Upload Resume",
-            "🤖 AI Recommendation",
-            "📈 Skill Gap",
-            "🛣 Career Roadmap",
-            "⭐ Career Impact",
-            "👤 Profile"
-        ]
-    )
-
 
     # =====================================================
     # DASHBOARD
@@ -1184,7 +1174,7 @@ else:
         )
 
         st.caption(
-            f"Powered locally by Ollama • Model: {OLLAMA_MODEL}"
+            f"Powered by {OLLAMA_PROVIDER_LABEL}"
         )
 
         st.info(
@@ -1271,13 +1261,19 @@ projects, marks, certifications or skills.
 
                 except Exception as e:
 
-                    st.error(
-                        "❌ Ollama request failed."
-                    )
-
-                    st.write(
-                        "Please make sure Ollama is running."
-                    )
+                    st.error("❌ Ollama request failed.")
+                    if USE_OLLAMA_CLOUD:
+                        st.info(
+                            "CareerAI is connected to Ollama Cloud. Check that the cloud "
+                            "API key is valid, the selected cloud model is available, and "
+                            "your Ollama account has available usage balance."
+                        )
+                    else:
+                        st.info(
+                            "CareerAI is using local Ollama. Make sure the Ollama app is "
+                            "running on this same computer and that the model "
+                            f"'{OLLAMA_MODEL}' is installed."
+                        )
 
                     st.code(
                         str(e)
@@ -2594,9 +2590,17 @@ Use headings and bullet points. Keep explanations concise and actionable.
 
                     except Exception as e:
 
-                        st.error(
-                            "❌ Could not generate the career roadmap."
-                        )
+                        st.error("❌ Could not generate the career roadmap.")
+                        if USE_OLLAMA_CLOUD:
+                            st.info(
+                                "Check your Ollama Cloud API key, cloud model name, "
+                                "and available account usage balance."
+                            )
+                        else:
+                            st.info(
+                                "Make sure Ollama is running locally and the model "
+                                f"'{OLLAMA_MODEL}' is installed."
+                            )
 
                         st.write(
                             "Please make sure Ollama is running."
