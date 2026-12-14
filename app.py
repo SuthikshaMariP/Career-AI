@@ -29,7 +29,7 @@ except Exception:
     OLLAMA_API_KEY = ""
 
 if OLLAMA_API_KEY:
-    OLLAMA_MODEL = "gpt-oss:20b-cloud"
+    OLLAMA_MODEL = "llama3.2:3b"
     ollama_client = ollama.Client(
         host="https://ollama.com",
         headers={"Authorization": f"Bearer {OLLAMA_API_KEY}"}
