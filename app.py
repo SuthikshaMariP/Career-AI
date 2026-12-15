@@ -19,11 +19,11 @@ st.set_page_config(
 
 
 # =========================================================
-# OLLAMA CONFIGURATION - LOCAL + DEPLOYED WEBSITE
+# AI PROVIDER CONFIGURATION - LOCAL OLLAMA + LIVE GEMINI
 # =========================================================
 
 def get_config_value(name, default=""):
-    """Read a setting from Streamlit Secrets first, then environment variables."""
+    """Read Streamlit Secrets first, then environment variables."""
     try:
         value = st.secrets.get(name, None)
         if value is not None and str(value).strip():
@@ -35,34 +35,51 @@ def get_config_value(name, default=""):
     return str(value).strip() if value is not None else default
 
 
-OLLAMA_API_KEY = get_config_value("OLLAMA_API_KEY", "")
-OLLAMA_MODE = get_config_value("OLLAMA_MODE", "auto").lower()
+# Keep the default as Ollama so the local VS Code app continues to work.
+# On Streamlit Community Cloud, AI_PROVIDER is set to "gemini" in Secrets.
+AI_PROVIDER = get_config_value("AI_PROVIDER", "ollama").lower()
+GEMINI_API_KEY = get_config_value("GEMINI_API_KEY", "")
+GEMINI_MODEL = get_config_value("GEMINI_MODEL", "gemini-3.8-flash")
+OLLAMA_MODEL = get_config_value("OLLAMA_LOCAL_MODEL", "llama3.2:3b")
 
-# Modes:
-# auto  -> cloud when an API key exists; otherwise local
-# local -> always use the Ollama server on this computer
-# cloud -> use Ollama's hosted API
-if OLLAMA_MODE not in ("auto", "local", "cloud"):
-    OLLAMA_MODE = "auto"
+if AI_PROVIDER not in ("ollama", "gemini"):
+    AI_PROVIDER = "ollama"
 
-USE_OLLAMA_CLOUD = (
-    OLLAMA_MODE == "cloud"
-    or (OLLAMA_MODE == "auto" and bool(OLLAMA_API_KEY))
-)
+if AI_PROVIDER == "gemini":
+    if not GEMINI_API_KEY:
+        st.error(
+            "Gemini is selected, but GEMINI_API_KEY is missing. "
+            "Add it to Streamlit Secrets."
+        )
+        st.stop()
 
-if USE_OLLAMA_CLOUD:
-    # Direct Ollama Cloud API uses hosted cloud model identifiers.
-    OLLAMA_MODEL = get_config_value("OLLAMA_CLOUD_MODEL", "gemma4:31b")
-    ollama_client = ollama.Client(
-        host="https://ollama.com",
-        headers={"Authorization": f"Bearer {OLLAMA_API_KEY}"}
-    )
-    OLLAMA_PROVIDER_LABEL = f"Ollama Cloud • {OLLAMA_MODEL}"
+    from google import genai
+
+    gemini_client = genai.Client(api_key=GEMINI_API_KEY)
+    AI_PROVIDER_LABEL = f"Google Gemini • {GEMINI_MODEL}"
 else:
-    # Local Ollama runs on the computer where Streamlit is running.
-    OLLAMA_MODEL = get_config_value("OLLAMA_LOCAL_MODEL", "llama3.2:3b")
+    # Local Ollama runs on the same computer as the local Streamlit app.
     ollama_client = ollama.Client(host="http://localhost:11434")
-    OLLAMA_PROVIDER_LABEL = f"Local Ollama • {OLLAMA_MODEL}"
+    AI_PROVIDER_LABEL = f"Local Ollama • {OLLAMA_MODEL}"
+
+
+def generate_ai_response(prompt):
+    """Generate text with the provider selected for this environment."""
+    if AI_PROVIDER == "gemini":
+        response = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt
+        )
+        result = response.text
+        if not result:
+            raise RuntimeError("Gemini returned an empty response.")
+        return result
+
+    response = ollama_client.chat(
+        model=OLLAMA_MODEL,
+        messages=[{"role": "user", "content": prompt}]
+    )
+    return response["message"]["content"]
 
 
 # =========================================================
@@ -813,7 +830,7 @@ else:
             <div class="cai-eyebrow">CAREERAI • AI CAREER INTELLIGENCE</div>
             <h1>Build your next career move with confidence.</h1>
             <p style="max-width:760px;color:#dbeafe!important;">Analyze your resume, understand your skill gaps, discover internship opportunities and follow a personalized roadmap — all from one workspace.</p>
-            <div style="margin-top:1.2rem;"><span class="cai-pill" style="background:rgba(255,255,255,.12);color:#fff;">{overall}% workspace complete</span><span class="cai-pill" style="background:rgba(255,255,255,.12);color:#fff;">Llama AI powered</span></div>
+            <div style="margin-top:1.2rem;"><span class="cai-pill" style="background:rgba(255,255,255,.12);color:#fff;">{overall}% workspace complete</span><span class="cai-pill" style="background:rgba(255,255,255,.12);color:#fff;">{AI_PROVIDER_LABEL} powered</span></div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -1100,7 +1117,7 @@ else:
                     )
 
                     st.caption(
-                        "This is the shorter profile sent to Ollama. "
+                        "This is the shorter profile sent to the AI provider. "
                         "Your original resume remains unchanged."
                     )
 
@@ -1174,12 +1191,11 @@ else:
         )
 
         st.caption(
-            f"Powered by {OLLAMA_PROVIDER_LABEL}"
+            f"Powered by {AI_PROVIDER_LABEL}"
         )
 
         st.info(
-            "CareerAI sends a shortened CSE-focused profile "
-            "to Ollama instead of the entire resume."
+            "CareerAI sends a shortened CSE-focused profile to the selected AI provider."
         )
 
         if st.button(
@@ -1188,7 +1204,7 @@ else:
         ):
 
             with st.spinner(
-                "🤖 Ollama is analyzing your resume..."
+                "🤖 AI is analyzing your resume..."
             ):
 
                 prompt = f"""
@@ -1241,19 +1257,9 @@ projects, marks, certifications or skills.
 
                 try:
 
-                    response = ollama_client.chat(
-                        model=OLLAMA_MODEL,
-                        messages=[
-                            {
-                                "role": "user",
-                                "content": prompt
-                            }
-                        ]
-                    )
+                    ai_text = generate_ai_response(prompt)
 
-                    st.session_state.ai_resume_analysis = (
-                        response["message"]["content"]
-                    )
+                    st.session_state.ai_resume_analysis = ai_text
 
                     st.success(
                         "✅ AI Resume Analysis Completed!"
@@ -1262,11 +1268,11 @@ projects, marks, certifications or skills.
                 except Exception as e:
 
                     st.error("❌ Ollama request failed.")
-                    if USE_OLLAMA_CLOUD:
+                    if AI_PROVIDER == "gemini":
                         st.info(
-                            "CareerAI is connected to Ollama Cloud. Check that the cloud "
-                            "API key is valid, the selected cloud model is available, and "
-                            "your Ollama account has available usage balance."
+                            "CareerAI is using Gemini. Check that the Gemini API key is "
+                            "correct, the selected model is available to your project, "
+                            "and your account's free-tier quota has not been reached."
                         )
                     else:
                         st.info(
@@ -2476,7 +2482,7 @@ projects, marks, certifications or skills.
             else:
 
                 with st.spinner(
-                    "🤖 Ollama is creating your roadmap..."
+                    "🤖 AI is creating your roadmap..."
                 ):
 
                     skills = ", ".join(
@@ -2570,19 +2576,9 @@ Use headings and bullet points. Keep explanations concise and actionable.
 
                     try:
 
-                        response = ollama_client.chat(
-                            model=OLLAMA_MODEL,
-                            messages=[
-                                {
-                                    "role": "user",
-                                    "content": prompt
-                                }
-                            ]
-                        )
+                        ai_text = generate_ai_response(prompt)
 
-                        st.session_state.career_roadmap = (
-                            response["message"]["content"]
-                        )
+                        st.session_state.career_roadmap = ai_text
 
                         st.success(
                             "✅ Personalized Career Roadmap Generated!"
@@ -2591,20 +2587,16 @@ Use headings and bullet points. Keep explanations concise and actionable.
                     except Exception as e:
 
                         st.error("❌ Could not generate the career roadmap.")
-                        if USE_OLLAMA_CLOUD:
+                        if AI_PROVIDER == "gemini":
                             st.info(
-                                "Check your Ollama Cloud API key, cloud model name, "
-                                "and available account usage balance."
+                                "Check your Gemini API key, model availability, and "
+                                "the free-tier quota for your Google AI Studio project."
                             )
                         else:
                             st.info(
                                 "Make sure Ollama is running locally and the model "
                                 f"'{OLLAMA_MODEL}' is installed."
                             )
-
-                        st.write(
-                            "Please make sure Ollama is running."
-                        )
 
                         st.code(
                             str(e)
@@ -2938,4 +2930,4 @@ Use headings and bullet points. Keep explanations concise and actionable.
 # CAREERAI FOOTER
 # =========================================================
 if st.session_state.get("logged_in", False):
-    st.markdown("<div style='text-align:center;color:#94a3b8;font-size:.76rem;margin-top:2.5rem;padding-top:1rem;border-top:1px solid #e5eaf3;'>CareerAI • AI Career Intelligence Platform • Built with Streamlit + Ollama</div>", unsafe_allow_html=True)
+    st.markdown("<div style='text-align:center;color:#94a3b8;font-size:.76rem;margin-top:2.5rem;padding-top:1rem;border-top:1px solid #e5eaf3;'>CareerAI • AI Career Intelligence Platform • Built with Streamlit + Ollama / Gemini</div>", unsafe_allow_html=True)
