@@ -1,4 +1,5 @@
 streamlit
-PyPDF2
 pandas
+PyPDF2
 ollama
+google-genai>=1.0,<3.0.0
